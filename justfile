@@ -40,6 +40,10 @@ _bundle:
 test: (_compile "tests" "" "$(ls Sources/*/*.swift | grep -v /main.swift) Tests/main.swift")
     build/tests
 
+# create the images of the README, look at each of them before committing
+screenshots: (_compile "screenshots" "" "$(ls Sources/{Shared,App}/*.swift | grep -v /main.swift) scripts/screenshots/main.swift")
+    build/screenshots
+
 # build and open without installing
 run: build
     open {{ app }}

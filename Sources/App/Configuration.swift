@@ -45,14 +45,26 @@ func configurationScript(_ action: ConfigurationAction, name: String,
     }
 }
 
-// Provide contents to body as a file only readable by the current user
-func withTemporaryFile(_ contents: String, _ body: (String) throws -> Void) throws {
-    let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(atPath: path) }
-    guard FileManager.default.createFile(atPath: path, contents: contents.data(using: .utf8),
-                                         attributes: [.posixPermissions: 0o600])
-    else { throw PrivilegedError.failed("Could not write temporary file.") }
-    try body(path)
+// Import several configurations with a single authorization. One that fails doesn't stop the others, the output
+// describes what went wrong.
+func importScript(_ files: [(name: TunnelName, path: String)], directories: [String]) -> String {
+    return files.map { name, path in
+        let script = configurationScript(.create(from: path), name: name, directories: directories)
+        return "error=$(/bin/sh -c \(shellQuoted(script)) 2>&1) || echo \(shellQuoted(name + ":")) \"$error\""
+    }.joined(separator: "\n")
+}
+
+// Provide contents to body as files only readable by the current user
+@discardableResult
+func withTemporaryFiles<T>(_ contents: [String], _ body: ([String]) throws -> T) throws -> T {
+    let paths = contents.map { _ in (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString) }
+    defer { paths.forEach { try? FileManager.default.removeItem(atPath: $0) } }
+    for (path, text) in zip(paths, contents) {
+        guard FileManager.default.createFile(atPath: path, contents: text.data(using: .utf8),
+                                             attributes: [.posixPermissions: 0o600])
+        else { throw PrivilegedError.failed("Could not write temporary file.") }
+    }
+    return try body(paths)
 }
 
 // Text view for configuration files with live syntax highlighting and validation
@@ -169,48 +181,44 @@ extension AppDelegate {
     func importConfigurations() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.message = "Select WireGuard configuration files to import"
+        panel.message = "Select WireGuard configuration files, or a ZIP file exported by the WireGuard app"
         panel.prompt = "Import"
-        panel.allowedFileTypes = ["conf"]
+        panel.allowedFileTypes = ["conf", "zip"]
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
 
-        for url in panel.urls {
-            importConfiguration(url)
+        var accepted: [(name: TunnelName, contents: String)] = [], problems: [String] = []
+        for file in panel.urls.flatMap({ configurationFiles(in: $0, &problems) }) {
+            if tunnels.contains(where: { $0.name == file.name }) || accepted.contains(where: { $0.name == file.name }) {
+                problems.append("\(file.name): A tunnel with this name already exists.")
+            } else if acceptConfiguration(file.name, file.contents) {
+                accepted.append(file)
+            }
         }
+        if !accepted.isEmpty {
+            attempt("Failed to import") {
+                let output = try withTemporaryFiles(accepted.map { $0.contents }) { paths in
+                    try runPrivileged(importScript(Array(zip(accepted.map { $0.name }, paths)),
+                                                   directories: configurationDirectories),
+                                      prompt: accepted.count == 1 ? "Peerlight wants to import \(accepted[0].name)."
+                                          : "Peerlight wants to import \(accepted.count) tunnels.")
+                }
+                if !output.isEmpty { problems.append(output) }
+            }
+        }
+        if !problems.isEmpty { showAlert("Not everything was imported", problems.joined(separator: "\n\n")) }
         updateState()
     }
 
-    private func importConfiguration(_ url: URL) {
-        let name = url.deletingPathExtension().lastPathComponent
-        let failure = "Failed to import \(url.lastPathComponent)"
-
-        guard isValidTunnelName(name) else {
-            showAlert(failure, "The file name is used as tunnel name. It can be at most 15 characters, "
-                + "using only letters, numbers and _ = + . -\n\nRename the file and try again.")
-            return
-        }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            showAlert(failure, "This is not a text file.")
-            return
-        }
-        // wg-quick does not handle Windows line endings
-        let contents = text.replacingOccurrences(of: "\r\n", with: "\n")
+    // the user decides about errors and commands
+    func acceptConfiguration(_ name: TunnelName, _ contents: String) -> Bool {
         let syntax = ConfigurationSyntax(contents)
-        guard acceptErrors(syntax, "\(url.lastPathComponent) has errors", button: "Import Anyway") else { return }
-
-        let commands = syntax.commands
-        if !commands.isEmpty, !confirm("\(url.lastPathComponent) contains commands",
-                                       "These will run as root when the tunnel is connected or disconnected. "
-                                           + "Only import this file if you trust its source.\n\n"
-                                           + commands.joined(separator: "\n"), button: "Import")
-        { return }
-
-        attempt(failure) {
-            try withTemporaryFile(contents) {
-                try self.runScript(.create(from: $0), name: name)
-            }
-        }
+        guard acceptErrors(syntax, "\(name) has errors", button: "Import Anyway") else { return false }
+        return syntax.commands.isEmpty || confirm(
+            "\(name) contains commands", "These will run as root when the tunnel is connected or disconnected. "
+                + "Only import this file if you trust its source.\n\n" + syntax.commands.joined(separator: "\n"),
+            button: "Import"
+        )
     }
 
     @objc func editConfiguration(_ sender: NSMenuItem) {
@@ -241,8 +249,8 @@ extension AppDelegate {
 
             guard acceptErrors(ConfigurationSyntax(text), "\(name) has errors", button: "Save Anyway") else { continue }
             let saved = attempt("Failed to save \(name)") {
-                try withTemporaryFile(text) {
-                    try self.runScript(.replace(from: $0), name: name)
+                try withTemporaryFiles([text]) {
+                    try self.runScript(.replace(from: $0[0]), name: name)
                 }
             }
             if saved { break }

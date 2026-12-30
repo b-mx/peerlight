@@ -1,6 +1,7 @@
 // Application logic: keeps track of tunnels and handles the panel
 
 import Cocoa
+import Network
 import UserNotifications
 
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -17,6 +18,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     private(set) var configurationDirectories: [String] = []
     private var health: [TunnelInterface: TunnelHealth] = [:]
     private var overlaps: [TunnelName: [Overlap]] = [:]
+    private var outages: [TunnelName: Outage] = [:]
+    private var mutedUntil: [TunnelName: Date] = [:]
+    private let network = NWPathMonitor()
+    private var networkChange: DispatchWorkItem?
     // changes that are in progress
     private var requested: [TunnelName: Bool] = [:]
 
@@ -54,19 +59,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         // needs to be set before launching is done, as a click on a notification can open the app
         UNUserNotificationCenter.current().delegate = self
+        NotificationAction.register()
         model.update = availableUpdate
         checkForUpdatesIfDue()
         let timer = Timer(timeInterval: 60 * 60, repeats: true) { [weak self] _ in self?.checkForUpdatesIfDue() }
         RunLoop.main.add(timer, forMode: .common)
 
         helper.onStateChanged = { [weak self] in self?.updateState() }
-        helper.isUpToDate { $0 ? self.start() : self.installHelper() }
+        helper.isUpToDate { $0 ? self.updateState { self.offerSetup(); self.start() } : self.installHelper() }
     }
 
     private func installHelper() {
-        guard showAlert("Peerlight needs a helper to connect tunnels", "WireGuard needs administrator privileges to "
-            + "connect. macOS asks for your password to install a helper for this, after that you can connect "
-            + "without a password.", buttons: ["Install Helper", "Quit"]) == 0 else { return NSApp.terminate(nil) }
+        let isUpdate = FileManager.default.fileExists(atPath: "/Library/PrivilegedHelperTools/" + HelperConstants.label)
+        let answer = isUpdate
+            ? showAlert("Peerlight needs to update its helper", "The new helper is safer: it uses copies of the "
+                + "WireGuard tools, and moves your tunnels to \(HelperConstants.configurations), where other programs "
+                + "can't change them. macOS asks for your password.", buttons: ["Update Helper", "Quit"])
+            : showAlert("Peerlight needs a helper to connect tunnels", "WireGuard needs administrator privileges to "
+                + "connect. macOS asks for your password to install a helper for this, after that you can connect "
+                + "without a password. Existing tunnels move to \(HelperConstants.configurations), where other "
+                + "programs can't change them.", buttons: ["Install Helper", "Quit"])
+        guard answer == 0 else { return NSApp.terminate(nil) }
 
         guard attempt("Failed to install the helper", { try helper.install() }) else { return installHelper() }
         helper.isUpToDate {
@@ -75,6 +88,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 + "System Settings > General > Login Items & Extensions, and open Peerlight again.")
             NSApp.terminate(nil)
         }
+    }
+
+    // the tools or configurations changed outside of Peerlight
+    private func offerSetup() {
+        let locations = SetupLocations()
+        let unprotected = locations.unprotectedTunnels(besides: tunnels.map { $0.name })
+        var reasons: [String] = []
+        if locations.hasOutdatedTools {
+            reasons.append("The WireGuard tools changed. Peerlight keeps using its own copy until you update that.")
+        }
+        if !unprotected.isEmpty {
+            reasons.append("Other programs could change these tunnels, so Peerlight doesn't use them until they are moved "
+                + "to \(HelperConstants.configurations): \(unprotected.joined(separator: ", "))")
+        }
+        guard !reasons.isEmpty, showAlert("Peerlight needs your permission", reasons.joined(separator: "\n\n")
+            + "\n\nOnly continue if you made these changes, for example with Homebrew. macOS asks for your password.",
+            buttons: ["Continue", "Later"]) == 0 else { return }
+        attempt("Failed to update") { try runPrivileged(setupScript(), prompt: "Peerlight wants to update its WireGuard tools.") }
     }
 
     // called once the helper is available
@@ -93,6 +124,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             timer.tolerance = 0.1
             RunLoop.main.add(timer, forMode: .common)
         }
+        // also happens after sleep. Changes come in bursts, and DNS needs a moment to work again.
+        network.pathUpdateHandler = { [weak self] path in
+            self?.networkChange?.cancel()
+            guard path.status == .satisfied else { return }
+            let change = DispatchWorkItem { self?.refreshEndpoints() }
+            self?.networkChange = change
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: change)
+        }
+        network.start(queue: .main)
     }
 
     func updateState(completion: (() -> Void)? = nil) {
@@ -122,7 +162,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     private func updateHealth() {
         guard tunnels.contains(where: { $0.isConnected }) else {
             health = [:]
-            return update()
+            update()
+            return recover()
         }
         helper.call { $0.getPeerStatus { status in
             DispatchQueue.main.async {
@@ -133,8 +174,46 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                         .update(peers, now: Date(), time: ProcessInfo.processInfo.systemUptime)
                 }
                 self.update()
+                self.recover()
             }
         } }
+    }
+
+    // MARK: Recovery
+
+    // The helper only does this for peers without a recent handshake. This doesn't request handshakes, as that would
+    // make a tunnel that isn't used look like it has a problem.
+    private func refreshEndpoints() {
+        for tunnel in tunnels where tunnel.isConnected { helper.call { $0.refreshEndpoints(of: tunnel.name) {} } }
+    }
+
+    private func retry(_ name: TunnelName, _ peers: [Peer]) {
+        helper.call { $0.refreshEndpoints(of: name) { DispatchQueue.main.async { peers.forEach(requestHandshake) } } }
+    }
+
+    private func recover() {
+        let time = ProcessInfo.processInfo.systemUptime
+        let failing = model.tunnels.filter { $0.isRequested && $0.state.hasIssue }
+        for name in outages.keys where !failing.contains(where: { $0.tunnel.name == name }) {
+            outages[name] = nil
+            UNUserNotificationCenter.current()
+                .removeDeliveredNotifications(withIdentifiers: [NotificationAction.identifier(for: name)])
+        }
+        for status in failing {
+            let name = status.tunnel.name
+            var outage = outages[name] ?? Outage(at: time)
+            if outage.shouldAttempt(at: time) {
+                retry(name, status.peers.filter { $0.health?.state == .failing }.map { $0.peer })
+            }
+            if UserDefaults.standard.bool(forKey: Setting.notifyAboutOutages),
+               mutedUntil[name] ?? .distantPast <= Date(), outage.shouldReport(at: time)
+            {
+                let (title, body) = outageDescription(status)
+                notify(NotificationAction.identifier(for: name), title: title, body: body,
+                       category: NotificationAction.category)
+            }
+            outages[name] = outage
+        }
     }
 
     // show the current state in the menu bar and the panel
@@ -221,10 +300,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    func userNotificationCenter(_: UNUserNotificationCenter, didReceive _: UNNotificationResponse,
+    func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         completionHandler()
-        DispatchQueue.main.async { self.checkForUpdates() }
+        let name = NotificationAction.tunnel(from: response.notification.request.identifier)
+        let action = response.actionIdentifier
+        DispatchQueue.main.async {
+            guard let name = name else { return self.checkForUpdates() }
+            if action == NotificationAction.mute {
+                self.mutedUntil[name] = Date() + 60 * 60
+                self.outages[name]?.remindLater()
+            } else {
+                self.openTunnels = self.openTunnels.filter { $0 != name } + [name]
+                if self.panel == nil { self.openPanel() }
+            }
+        }
     }
 
     // also show notifications while a window of Peerlight is open
@@ -238,8 +328,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     @objc private func togglePanel() {
         if let panel = panel { return panel.close() }
         // the click on the icon might already have closed it
-        guard ProcessInfo.processInfo.systemUptime - panelClosedAt > 0.2,
-              let button = statusItem.button, let window = button.window, let screen = window.screen else { return }
+        if ProcessInfo.processInfo.systemUptime - panelClosedAt > 0.2 { openPanel() }
+    }
+
+    private func openPanel() {
+        guard let window = statusItem.button?.window, let screen = window.screen else { return }
 
         update()
         // tunnels stay open or closed the way they were left
@@ -267,7 +360,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 .map({ acceptOverlaps(name, $0.overlaps(with: others)) }) ?? true else { return }
             setTunnel(name, connected: connected)
         case let .setOpen(name, isOpen): openTunnels = openTunnels.filter { $0 != name } + (isOpen ? [name] : [])
-        case let .retry(peer): requestHandshake(with: peer)
+        case let .retry(name, peer): retry(name, [peer])
         case let .resetTraffic(name):
             guard let interface = tunnels.first(where: { $0.name == name })?.interface else { return }
             model.traffic[interface]?.reset()

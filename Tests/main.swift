@@ -247,6 +247,37 @@ test("Updates") {
     expect(isUpdateCheckDue(last: now + 48 * 60 * 60, now: now))
 }
 
+test("Outages") {
+    var outage = Outage(at: 100)
+    // tries right away, but only reports what isn't solved by that
+    expect(outage.shouldAttempt(at: 100))
+    expect(!outage.shouldReport(at: 100))
+    expect(!outage.shouldAttempt(at: 105))
+    expect(!outage.shouldReport(at: 129))
+    expect(outage.shouldReport(at: 130))
+    expect(!outage.shouldReport(at: 135))
+    expect(outage.shouldAttempt(at: 160))
+    outage.remindLater()
+    expect(outage.shouldReport(at: 4000))
+    // less often after a while
+    let attempts = stride(from: 165.0, to: 100 + 3 * 60 * 60, by: 5).filter { outage.shouldAttempt(at: $0) }
+    expectEqual(Array(attempts.prefix(2)), [220, 280])
+    expectEqual(attempts.suffix(2).reduce(0) { $1 - $0 }, 15 * 60)
+
+    expectEqual(NotificationAction.tunnel(from: NotificationAction.identifier(for: "update")), "update")
+    expectEqual(NotificationAction.tunnel(from: "update"), nil)
+
+    var health = TunnelHealth()
+    for time in [0.0, 30] {
+        health.update(["10.0.0.1/32": [0, 148], "10.0.0.2/32": [0, 0]], now: Date(), time: time)
+    }
+    let tunnel = Tunnel(name: "office", interface: "utun1", configuration:
+        "[Peer]\nEndpoint = vpn.example.com:1\nAllowedIPs = 10.0.0.1\n[Peer]\nAllowedIPs = 10.0.0.2")
+    let (title, body) = outageDescription(TunnelStatus(tunnel, health: health))
+    expectEqual(title, "office is partly down")
+    expectEqual(body, "vpn.example.com:1 doesn't respond. Peerlight keeps trying.")
+}
+
 test("Network addresses") {
     for (text, expected) in [
         ("10.20.0.1", "10.20.0.1/32"), ("10.20.0.1/24", "10.20.0.0/24"), ("10.20.15.1/20", "10.20.0.0/20"),
@@ -283,6 +314,12 @@ test("Overlapping tunnels") {
     check("0.0.0.0/0, ::/0", "0.0.0.0/1, 128.0.0.0/1", [same("0.0.0.0/1")])
     // IPv4 is not within IPv6, and nonsense is ignored
     check("::/8", "0.0.0.0/16, nonsense, 10.0.0.0/99", [])
+
+    // nothing is routed with "Table = off"
+    let unrouted = Tunnel(name: "c", interface: "utun1", configuration:
+        "[Interface]\nTable = off\n[Peer]\nAllowedIPs = 10.0.0.0/24")
+    expectEqual(unrouted.overlaps(with: [tunnel("a", "10.0.0.0/24")]), [])
+    expectEqual(tunnel("a", "10.0.0.0/24").overlaps(with: [unrouted]), [])
 
     let overlaps = tunnel("a", "0.0.0.0/0", "::/0", "10.0.0.0/24", "10.0.1.0/24")
         .overlaps(with: [tunnel("c", "10.0.0.0/24"), tunnel("b", "0.0.0.0/0", "::/0", "10.0.0.0/24", "10.0.1.0/24")])
@@ -385,10 +422,10 @@ test("Configuration scripts") {
         }
 
         expectEqual(run(.read), nil)
-        try withTemporaryFile(testConfiguration) {
-            expect(run(.create(from: $0)) != nil)
+        try withTemporaryFiles([testConfiguration]) {
+            expect(run(.create(from: $0[0])) != nil)
             // existing configurations are not overwritten by an import
-            expectEqual(run(.create(from: $0)), nil)
+            expectEqual(run(.create(from: $0[0])), nil)
         }
         expectEqual(try permissions(), 0o600)
         expectEqual(run(.read), testConfiguration)
@@ -396,7 +433,7 @@ test("Configuration scripts") {
         // contents and permissions survive editing
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file)
         let edited = testConfiguration + "\n# \\ \"quotes\" 'é' $HOME\n\n"
-        try withTemporaryFile(edited) { expect(run(.replace(from: $0)) != nil) }
+        try withTemporaryFiles([edited]) { expect(run(.replace(from: $0[0])) != nil) }
         expectEqual(run(.read), edited)
         expectEqual(try permissions(), 0o640)
 
@@ -407,6 +444,50 @@ test("Configuration scripts") {
         expect(run(.delete) != nil)
         // no temporary files are left behind
         expectEqual(try FileManager.default.contentsOfDirectory(atPath: configurations), [])
+    }
+}
+
+test("Import") {
+    func shell(_ command: String, in directory: String) throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        process.standardOutput = output
+        try process.run()
+        defer { process.waitUntilExit() }
+        return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+    expectEqual(zipPattern("-a[1]*?\\.conf"), "[-]a[[]1][*][?]\\\\.conf")
+
+    try withTemporaryDirectory { directory in
+        _ = try shell(#"""
+        mkdir -p 'my [1]*' etc __MACOSX
+        printf 'home\r\n' > home.conf; printf office > 'my [1]*/office.conf'; printf dash > ./-x.conf
+        printf bad > 'too long for a tunnel.conf'; printf no > readme.txt; printf hidden > __MACOSX/._home.conf
+        head -c 1500000 /dev/zero > big.conf
+        zip -qr all.zip . ; zip -q empty.zip readme.txt; printf nonsense > broken.zip
+        """#, in: directory)
+        func files(_ name: String) -> (files: [String], problems: Int) {
+            var problems: [String] = []
+            let files = configurationFiles(in: URL(fileURLWithPath: directory + "/" + name), &problems)
+            return (files.map { "\($0.name)=\($0.contents)" }.sorted(), problems.count)
+        }
+        expectEqual(files("all.zip").files, ["-x=dash", "home=home\n", "office=office"])
+        expectEqual(files("all.zip").problems, 2)
+        expectEqual(files("home.conf").files, ["home=home\n"])
+        for name in ["empty.zip", "broken.zip", "missing.zip", "big.conf", "missing.conf"] {
+            expectEqual(files(name).files, [])
+            expectEqual(files(name).problems, 1)
+        }
+
+        // the second one exists already, this doesn't stop the third
+        try withTemporaryFiles(["one", "two", "three"]) {
+            let output = try shell(importScript(Array(zip(["a", "a", "c"], $0)), directories: [directory + "/etc"]),
+                                   in: directory)
+            expectEqual(output, "a: A configuration with this name already exists.\n")
+        }
+        expectEqual(try shell("cat etc/a.conf etc/c.conf; ls -A etc | wc -l | tr -d ' '", in: directory), "onethree2\n")
     }
 }
 
@@ -430,14 +511,44 @@ test("Peer status") {
     expectEqual(WireGuard.peerStatus(fromDump: "Unable to access interface\n"), [:])
 }
 
+test("Refresh endpoints") {
+    try withTemporaryDirectory { directory in
+        for path in ["/bin", "/etc/wireguard", "/run"] {
+            try FileManager.default.createDirectory(atPath: directory + path, withIntermediateDirectories: true)
+        }
+        let line = { (key: String, handshake: Int) in "\(key)\t(none)\told:1\t10.0.0.0/8\t\(handshake)\t0\t0\toff" }
+        try (["private\tpublic\t1\toff", line("stale=", 1000), line("working=", 9900), line("never=", 0),
+              line("roaming=", 0), line("unknown=", 0)].joined(separator: "\n") + "\n")
+            .write(toFile: directory + "/dump", atomically: true, encoding: .utf8)
+        try "#!/bin/sh\ncd \"${0%/*}/..\"\n[ $1 = show ] && exec cat dump\necho \"$@\" >> log\n"
+            .write(toFile: directory + "/bin/wg", atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory + "/bin/wg")
+        try "utun9\n".write(toFile: directory + "/run/wg0.name", atomically: true, encoding: .utf8)
+        try ("[Interface]\nPrivateKey = secret=\n[Peer]\nPublicKey = stale=\nEndpoint = a.example.com:1 # x\n"
+            + "[Peer]\nendpoint=b.example.com:2\npublickey=working=\n[peer]\nPublicKey = never=\r\n"
+            + "Endpoint = $(touch x);[2001:db8::1]:3\n[Peer]\nPublicKey = roaming=")
+            .write(toFile: directory + "/etc/wireguard/wg0.conf", atomically: true, encoding: .utf8)
+
+        let wireGuard = WireGuard(tools: directory, configurationDirectory: directory + "/etc/wireguard",
+                                  runDirectory: directory + "/run", owner: getuid())
+        for name in ["../wg0", "wg1", "wg0"] { wireGuard.refreshEndpoints(of: name, now: Date(timeIntervalSince1970: 10000)) }
+        // only peers without a recent handshake, and the configuration is never run as command
+        expectEqual(try String(contentsOfFile: directory + "/log", encoding: .utf8),
+                    "set utun9 peer stale= endpoint a.example.com:1\n"
+                        + "set utun9 peer never= endpoint $(touch x);[2001:db8::1]:3\n")
+        expect(!FileManager.default.fileExists(atPath: directory + "/x"))
+    }
+}
+
 test("Helper over XPC") {
     try withTemporaryDirectory { directory in
         let files = FileManager.default
         for path in ["/bin", "/etc/wireguard", "/run"] {
             try files.createDirectory(atPath: directory + path, withIntermediateDirectories: true)
         }
-        // stand-in for wg-quick
-        try "#!/bin/sh\necho \"$@\"\n[ $1 = up ]".write(toFile: directory + "/bin/wg-quick", atomically: true, encoding: .utf8)
+        // stand-ins, also for bash as that runs wg-quick
+        try files.createSymbolicLink(atPath: directory + "/bin/bash", withDestinationPath: "/bin/bash")
+        try "echo \"$1 ${2##*/}\"\n[ $1 = up ]".write(toFile: directory + "/bin/wg-quick", atomically: true, encoding: .utf8)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory + "/bin/wg-quick")
         try "#!/bin/sh\necho 'utun9\tkey\t(none)\thost:1\t0.0.0.0/0\t17\t0\t148\toff'"
             .write(toFile: directory + "/bin/wg", atomically: true, encoding: .utf8)
@@ -445,8 +556,10 @@ test("Helper over XPC") {
         try testConfiguration.write(toFile: directory + "/etc/wireguard/wg0.conf", atomically: true, encoding: .utf8)
         try "utun9\n".write(toFile: directory + "/run/wg0.name", atomically: true, encoding: .utf8)
 
-        let helper = Helper(wireGuard: WireGuard(prefix: directory, systemDirectory: directory + "/nonexistent",
-                                                 runDirectory: directory + "/run"))
+        let helper = Helper(wireGuard: WireGuard(
+            tools: directory, configurationDirectory: directory + "/etc/wireguard",
+            runDirectory: directory + "/run", owner: getuid()
+        ))
         let listener = NSXPCListener.anonymous()
         listener.delegate = helper
         listener.resume()
@@ -463,10 +576,110 @@ test("Helper over XPC") {
             done.signal()
         }
         proxy.setTunnel("wg0", connected: true) { expectEqual($0, nil); done.signal() }
-        proxy.setTunnel("wg0", connected: false) { expectEqual($0, "down wg0\n"); done.signal() }
+        proxy.setTunnel("wg0", connected: false) { expectEqual($0, "down wg0.conf\n"); done.signal() }
         proxy.setTunnel("../wg0", connected: true) { expectEqual($0, "Invalid tunnel name."); done.signal() }
         proxy.getPeerStatus { expectEqual($0, ["utun9": ["0.0.0.0/0": [17, 148]]]); done.signal() }
-        for _ in 1 ... 5 { expect(done.wait(timeout: .now() + 5) == .success, "no reply") }
+        proxy.refreshEndpoints(of: "wg0") { done.signal() }
+        for _ in 1 ... 6 { expect(done.wait(timeout: .now() + 5) == .success, "no reply") }
+    }
+}
+
+test("Protected configurations") {
+    try withTemporaryDirectory { directory in
+        let files = FileManager.default, configurations = directory + "/etc/wireguard"
+        try files.createDirectory(atPath: configurations, withIntermediateDirectories: true)
+        for name in ["safe", "writable"] {
+            try testConfiguration.write(toFile: "\(configurations)/\(name).conf", atomically: true, encoding: .utf8)
+        }
+        try files.setAttributes([.posixPermissions: 0o666], ofItemAtPath: configurations + "/writable.conf")
+        try files.createSymbolicLink(atPath: configurations + "/link.conf", withDestinationPath: "safe.conf")
+        let wireGuard = WireGuard(tools: directory, configurationDirectory: configurations, owner: getuid())
+        expectEqual(wireGuard.tunnelNames(), ["safe"])
+        // files of a user are never used by the real helper
+        let real = WireGuard(tools: directory, configurationDirectory: configurations)
+        expectEqual(real.tunnelNames(), getuid() == 0 ? ["safe"] : [])
+
+        // a directory above it that others can change makes it unsafe as well
+        try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: directory + "/etc")
+        expectEqual(wireGuard.tunnelNames(), [])
+    }
+}
+
+test("Allowed users") {
+    expect(isAllowed(0))
+    // nobody, and one that doesn't exist
+    expect(!isAllowed(uid_t(bitPattern: -2)))
+    expect(!isAllowed(54321))
+}
+
+func runShell(_ script: String) throws -> (status: Int32, output: String) {
+    let process = Process(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", script]
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+}
+
+// the same script the app runs as root, but in a temporary directory
+test("Setup script") {
+    guard let prefix = SetupLocations().prefixes.first(where: {
+        FileManager.default.isExecutableFile(atPath: $0 + "/bin/wg-quick")
+    }) else { return print("  skipped, as the WireGuard tools are not installed") }
+    try withTemporaryDirectory { directory in
+        let files = FileManager.default, source = directory + "/prefix"
+        try files.createDirectory(atPath: source + "/etc/wireguard", withIntermediateDirectories: true)
+        try files.createDirectory(atPath: source + "/bin", withIntermediateDirectories: true)
+        for tool in ["wg", "wg-quick", "wireguard-go", "bash"] {
+            try files.copyItem(atPath: URL(fileURLWithPath: "\(prefix)/bin/\(tool)").resolvingSymlinksInPath().path,
+                               toPath: "\(source)/bin/\(tool)")
+        }
+        for name in ["home", "office"] {
+            try name.write(toFile: "\(source)/etc/wireguard/\(name).conf", atomically: true, encoding: .utf8)
+        }
+        // the link that some guides for Homebrew recommend
+        try files.createSymbolicLink(atPath: directory + "/wireguard", withDestinationPath: source + "/etc/wireguard")
+
+        let locations = SetupLocations(tools: directory + "/tools", configurations: directory + "/wireguard",
+                                       prefixes: [directory + "/missing", source], owner: NSUserName())
+        expect(locations.hasOutdatedTools)
+        let result = try runShell(setupScript(locations))
+        expect(result.status == 0, result.output)
+        expect(!locations.hasOutdatedTools)
+
+        // the copies work, and use nothing that belongs to the user
+        let bash = shellQuoted(locations.tools + "/bin/bash")
+        let loaded = try runShell("DYLD_PRINT_LIBRARIES=1 \(bash) -c 'echo version ${BASH_VERSINFO[0]}'")
+        expect(loaded.status == 0 && loaded.output.contains("version "), loaded.output)
+        expect(loaded.output.contains("/tools/lib/"), loaded.output)
+        expect(!loaded.output.contains(prefix + "/"), loaded.output)
+        expectEqual(try runShell("\(shellQuoted(locations.tools + "/bin/wg")) --version").status, 0)
+        expectEqual(try runShell("find \(shellQuoted(locations.tools)) -perm +022").output, "")
+        expectEqual(try files.contentsOfDirectory(atPath: locations.tools).sorted(), ["bin", "lib", "sources"])
+
+        // configurations moved, and the link is a directory now
+        expectEqual(try files.contentsOfDirectory(atPath: source + "/etc/wireguard"), [])
+        expectEqual(try files.contentsOfDirectory(atPath: locations.configurations).sorted(), ["home.conf", "office.conf"])
+        expect((try? files.destinationOfSymbolicLink(atPath: locations.configurations)) == nil)
+        let wireGuard = WireGuard(tools: locations.tools, configurationDirectory: locations.configurations, owner: getuid())
+        expectEqual(wireGuard.tunnelNames(), ["home", "office"])
+
+        // running it again doesn't overwrite a tunnel, and repairs permissions
+        try "other".write(toFile: source + "/etc/wireguard/home.conf", atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o666], ofItemAtPath: locations.configurations + "/office.conf")
+        expectEqual(locations.unprotectedTunnels(besides: ["home"]), ["office"])
+        try "changed".write(toFile: source + "/bin/wg", atomically: true, encoding: .utf8)
+        expect(locations.hasOutdatedTools)
+        // not something that runs, so the previous copies should stay
+        expect(try runShell(setupScript(locations)).status != 0)
+        expectEqual(try runShell("\(shellQuoted(locations.tools + "/bin/wg")) --version").status, 0)
+        try "#!/bin/sh".write(toFile: source + "/bin/wg", atomically: true, encoding: .utf8)
+        expectEqual(try runShell(setupScript(locations)).status, 0)
+        expectEqual(try String(contentsOfFile: locations.configurations + "/home.conf", encoding: .utf8), "home")
+        expectEqual(wireGuard.tunnelNames(), ["home", "office"])
     }
 }
 
@@ -474,7 +687,7 @@ test("Helper install script") {
     // only check the syntax, as installing requires root
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-n", "-c", helperInstallScript(source: "/Applications/it's.app/helper")]
+    process.arguments = ["-n", "-c", setupScript() + helperInstallScript(source: "/Applications/it's.app/helper")]
     try process.run()
     process.waitUntilExit()
     expectEqual(process.terminationStatus, 0)

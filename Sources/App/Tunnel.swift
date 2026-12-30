@@ -9,6 +9,8 @@ struct Tunnel {
     var interface: TunnelInterface?
     var addresses: [String] = []
     var peers: [Peer] = []
+    // false with "Table = off"
+    var hasRoutes = true
 
     var isConnected: Bool { return interface != nil }
 
@@ -30,6 +32,7 @@ struct Tunnel {
                     .filter { !$0.isEmpty }
                 switch key {
                 case "address" where !inPeer: addresses += values
+                case "table" where !inPeer: hasRoutes = values.first?.lowercased() != "off"
                 case "endpoint" where inPeer: peers[peers.count - 1].endpoint = values.first
                 case "allowedips" where inPeer: peers[peers.count - 1].allowedIPs += values
                 default: break

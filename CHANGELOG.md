@@ -2,6 +2,29 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.2.0 - 2026-12-31
+
+### Security
+
+Please update: in 1.0.0 and 1.1.0, a malicious program running under your account could become root without your password. The helper runs as root, but used the WireGuard tools and configurations in the folder of Homebrew, which any of your programs can change.
+
+- The helper only runs its own copies of `wg`, `wg-quick`, `wireguard-go` and `bash`, which only root can change. Peerlight asks to update these when Homebrew has a new version
+- Tunnels move to `/etc/wireguard`, and are only used if nobody but root can change them
+- Only administrators and the user at the screen can use the helper
+- Commands like `PostUp` need a complete path for programs of Homebrew or MacPorts, eg: `/opt/homebrew/bin/jq`
+- The setting for another location of the WireGuard tools moved, see the README
+
+### Added
+
+- Peerlight tries to recover a tunnel that stops responding, also after sleep or a network change: it looks up the address of the server again and requests a new handshake
+- Notification when that doesn't help, which you can mute for an hour or turn off in the settings
+- Import all tunnels of the WireGuard app at once from the ZIP file it exports, with a single password prompt
+
+### Changed
+
+- No more overlap warnings for tunnels with `Table = off`, as these don't route anything
+- The helper is updated, so macOS asks for your password after updating
+
 ## 1.1.0 - 2026-12-30
 
 - Check for updates once a day, with a notification and a badge on the menu bar icon when a new version is ready. You can turn this off in the settings

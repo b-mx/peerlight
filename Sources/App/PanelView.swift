@@ -8,7 +8,7 @@ enum PanelAction {
     case setOpen(TunnelName, Bool)
     // endpoint is the part of the configuration to select
     case edit(TunnelName, endpoint: String?)
-    case retry(Peer)
+    case retry(TunnelName, Peer)
     case resetTraffic(TunnelName)
     case importConfigurations, manageTunnels, installInstructions, checkForUpdates, settings, about, quit
 }

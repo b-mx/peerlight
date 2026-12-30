@@ -1,41 +1,6 @@
-// Connection to the privileged helper, and its installation
+// Connection to the privileged helper
 
 import Foundation
-
-// Script to install the helper as launchd service. launchd starts it when the app connects.
-func helperInstallScript(source: String) -> String {
-    let label = HelperConstants.label
-    let plist = """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-        <key>Label</key><string>\(label)</string>
-        <key>Program</key><string>/Library/PrivilegedHelperTools/\(label)</string>
-        <key>MachServices</key><dict><key>\(label)</key><true/></dict>
-    </dict>
-    </plist>
-    """
-    return """
-    set -e
-    helper=/Library/PrivilegedHelperTools/\(label)
-    plist=/Library/LaunchDaemons/\(label).plist
-    launchctl bootout system/\(label) 2>/dev/null || true
-    mkdir -p /Library/PrivilegedHelperTools
-    rm -f "$helper" "$plist"
-    cp -X \(shellQuoted(source)) "$helper"
-    printf '%s' \(shellQuoted(plist)) > "$plist"
-    chown root:wheel "$helper" "$plist"
-    chmod 755 "$helper"
-    chmod 644 "$plist"
-    # stopping the previous helper can take a moment
-    for attempt in 1 2 3 4 5; do
-      if launchctl bootstrap system "$plist"; then exit 0; fi
-      sleep 1
-    done
-    exit 1
-    """
-}
 
 class HelperClient: NSObject, AppProtocol {
     var onStateChanged: () -> Void = {}
@@ -79,6 +44,7 @@ class HelperClient: NSObject, AppProtocol {
         connection?.invalidate()
         connection = nil
         let source = Bundle.main.bundlePath + "/Contents/Helpers/" + HelperConstants.label
-        try runPrivileged(helperInstallScript(source: source), prompt: "Peerlight wants to install its helper.")
+        // without the previous helper, as that one uses files that aren't protected
+        try runPrivileged(setupScript() + helperInstallScript(source: source), prompt: "Peerlight wants to install its helper.")
     }
 }

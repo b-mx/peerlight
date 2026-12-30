@@ -1,7 +1,6 @@
 // Check GitHub for a new version. Nothing is installed, and nothing about the user or tunnels is sent.
 
 import Cocoa
-import UserNotifications
 
 let installedVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
 
@@ -59,15 +58,7 @@ func showUpdate(_ version: String) {
     }
 }
 
-// macOS asks the user to allow notifications the first time, the panel shows the update either way
+// the panel shows the update as well, for those who don't allow notifications
 func notifyAboutUpdate(_ version: String) {
-    let center = UNUserNotificationCenter.current()
-    center.requestAuthorization(options: [.alert]) { isAllowed, error in
-        if let error = error { NSLog("Notifications: \(error)") }
-        guard isAllowed else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "Peerlight \(version) is available"
-        content.body = "Click to see how to update."
-        center.add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
-    }
+    notify("update", title: "Peerlight \(version) is available", body: "Click to see how to update.")
 }

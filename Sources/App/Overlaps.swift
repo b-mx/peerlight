@@ -12,8 +12,8 @@ struct Overlap: Equatable {
 }
 
 extension Tunnel {
-    // ponytail: warns for nothing with "Table = off", which has no routes. The helper would have to pass that on.
     private var routes: [String] {
+        guard hasRoutes else { return [] }
         // wg-quick splits a default route in two halves, some configurations do the same
         return Set(peers.flatMap { $0.allowedIPs }.map(networkAddress)).sorted()
             .map { $0.hasSuffix("/0") ? $0.dropLast() + "1" : $0 }

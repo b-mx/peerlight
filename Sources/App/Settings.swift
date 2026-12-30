@@ -9,12 +9,13 @@ enum Setting {
     static let showPeers = "showPeers"
     static let systemColors = "systemColors"
     static let checkForUpdates = "checkForUpdates"
+    static let notifyAboutOutages = "notifyAboutOutages"
     // results of the last check
     static let lastUpdateCheck = "lastUpdateCheck"
     static let latestVersion = "latestVersion"
     static let notifiedVersion = "notifiedVersion"
 
-    static let defaults = [showPeers: true, checkForUpdates: true]
+    static let defaults = [showPeers: true, checkForUpdates: true, notifyAboutOutages: true]
 }
 
 // Checkbox to open the app at login, macOS keeps track of the state
@@ -58,12 +59,15 @@ func settingsWindow() -> NSWindow {
     let stack = NSStackView(views: [
         checkbox("Show peers of open tunnels", Setting.showPeers),
         checkbox("Use standard macOS colors", Setting.systemColors),
+        checkbox("Notify when a tunnel stops responding", Setting.notifyAboutOutages),
         checkbox("Check for updates once a day", Setting.checkForUpdates),
     ])
     if #available(macOS 13, *) { stack.insertArrangedSubview(LoginItemCheckbox(), at: 0) }
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+    // otherwise there is no space after the longest one
+    stack.setHuggingPriority(.required, for: .horizontal)
 
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: stack.fittingSize),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)

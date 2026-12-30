@@ -181,7 +181,7 @@ private struct FailingPeerView: View {
     }
 
     private func retry() {
-        perform(.retry(peer))
+        perform(.retry(name, peer))
         isTrying = true
         // long enough for a handshake, and to notice it
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { isTrying = false }

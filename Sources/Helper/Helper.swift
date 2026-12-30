@@ -1,9 +1,21 @@
 // Privileged helper: runs as root to connect and disconnect tunnels
 //
-// Any local process can connect to the helper. Never add functionality that changes configurations or
-// that runs commands provided by the app, as that would allow every process to become root.
+// Any program of a user that is allowed below can connect to the helper. Never add functionality that changes
+// configurations or that runs commands provided by the app, as that would allow every program to become root.
 
 import Foundation
+import SystemConfiguration
+
+// administrators, and whoever is using the screen
+func isAllowed(_ user: uid_t) -> Bool {
+    var console: uid_t = 0
+    if user == 0 || SCDynamicStoreCopyConsoleUser(nil, &console, nil) != nil && user == console { return true }
+    guard let entry = getpwuid(user) else { return false }
+    var groups = [Int32](repeating: 0, count: 256), count = Int32(groups.count)
+    getgrouplist(entry.pointee.pw_name, Int32(bitPattern: entry.pointee.pw_gid), &groups, &count)
+    // the group admin is always 80
+    return groups.prefix(Int(max(0, min(count, 256)))).contains(80)
+}
 
 class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
     private let wireGuard: WireGuard
@@ -29,7 +41,7 @@ class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
         for name in wireGuard.tunnelNames() {
             tunnels[name] = [wireGuard.interface(of: name) ?? "", wireGuard.configuration(of: name)]
         }
-        reply(tunnels, wireGuard.configurationDirectories, wireGuard.isInstalled)
+        reply(tunnels, [wireGuard.configurationDirectory], wireGuard.isInstalled)
     }
 
     func getPeerStatus(reply: @escaping ([TunnelInterface: [String: [Double]]]) -> Void) {
@@ -45,9 +57,18 @@ class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
         }
     }
 
+    func refreshEndpoints(of name: String, reply: @escaping () -> Void) {
+        // looking up names can take long without a network, don't block other calls
+        DispatchQueue.global().async {
+            self.wireGuard.refreshEndpoints(of: name, now: Date())
+            reply()
+        }
+    }
+
     // MARK: Connections
 
     func listener(_: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        guard isAllowed(connection.effectiveUserIdentifier) else { return false }
         connection.exportedInterface = NSXPCInterface(with: HelperProtocol.self)
         connection.exportedObject = self
         connection.remoteObjectInterface = NSXPCInterface(with: AppProtocol.self)
@@ -72,7 +93,7 @@ class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
     // MARK: Changes
 
     private func watchDirectories() {
-        for path in wireGuard.configurationDirectories + [wireGuard.runDirectory] where watched[path] == nil {
+        for path in [wireGuard.configurationDirectory, wireGuard.runDirectory] where watched[path] == nil {
             let descriptor = open(path, O_EVTONLY)
             guard descriptor >= 0 else { continue }
             let source = DispatchSource.makeFileSystemObjectSource(
