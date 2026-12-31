@@ -104,12 +104,29 @@ func panel(_ tunnels: [TunnelStatus], open: [TunnelName] = [], dark: Bool = fals
     return image(of: window.contentView!.subviews.last!)
 }
 
+// macOS doesn't always make this the active app, that would show everything in gray
+class ActiveWindow: NSWindow {
+    override var isKeyWindow: Bool { return true }
+    override var isMainWindow: Bool { return true }
+    @objc func hasKeyAppearance() -> Bool { return true }
+    @objc func _hasActiveAppearance() -> Bool { return true }
+    @objc func _hasKeyAppearance() -> Bool { return true }
+    @objc func _hasMainAppearance() -> Bool { return true }
+}
+
+// As macOS shows it, for what can't be drawn by the app itself like the selection in a sidebar. An app can always
+// capture its own windows, but the function for that is hidden from Swift.
 func image(of window: NSWindow) -> NSImage {
-    window.alphaValue = 0
-    window.orderFront(nil)
-    wait(0.3)
+    typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    let capture = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), to: Capture.self)
+    object_setClass(window, ActiveWindow.self)
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+    wait(0.8)
     defer { window.close() }
-    return image(of: window.contentView!.superview!, hasBackground: false)
+    // only this window, without its shadow
+    let image = capture(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)!.takeRetainedValue()
+    return NSImage(cgImage: image, size: window.frame.size)
 }
 
 // show runs a dialog, which is closed again once there is an image of it
@@ -139,6 +156,7 @@ struct Item {
     var scale: CGFloat = 1
     // part of the image to show, as distance from its top
     var rows: ClosedRange<CGFloat>?
+    var columns: ClosedRange<CGFloat>?
     var radius: CGFloat = 14
     // what is behind a translucent panel
     var backdrop = 0xF4F4F5
@@ -158,7 +176,9 @@ func save(_ name: String, size: NSSize = NSSize(width: 400, height: 230), _ item
     }
     for item in items {
         let rows = item.rows ?? 0 ... item.image.size.height
-        let source = NSRect(x: 0, y: item.image.size.height - rows.upperBound, width: item.image.size.width,
+        let columns = item.columns ?? 0 ... item.image.size.width
+        let source = NSRect(x: columns.lowerBound, y: item.image.size.height - rows.upperBound,
+                            width: columns.upperBound - columns.lowerBound,
                             height: rows.upperBound - rows.lowerBound)
         let frame = NSRect(x: item.x, y: height - item.y - source.height * item.scale,
                            width: source.width * item.scale, height: source.height * item.scale)
@@ -203,15 +223,29 @@ save("recovery", [
     Item(image: panel([office]), x: 40, y: 140, rows: 26 ... 78),
 ])
 save("overlap", [crop(panel([overlapping], open: ["client"]), 210 ... 334)])
-save("updates", [crop(panel([office], update: "1.3.0"), 80 ... 240)])
+save("updates", [crop(panel([office], update: "1.3.0"), 26 ... 158)])
 save("colors", [
     Item(image: light, x: 20, y: 28, scale: 0.55),
     Item(image: panel([office], open: ["office"], systemColors: true), x: 204, y: 28, scale: 0.55),
 ])
 UserDefaults.standard.register(defaults: [Setting.systemColors: false])
 
-let settings = image(of: settingsWindow())
-save("settings", [Item(image: settings, x: (400 - settings.size.width) / 2, y: 24)])
+func manage(_ page: ManagePage) -> NSImage {
+    let model = PanelModel()
+    model.tunnels = [homelab, office, travel]
+    model.turnOn = ["homelab": .trustedWiFi, "office": .trustedWiFi, "travel": .otherWiFi]
+    model.trustedWiFi = ["Home", "Office"]
+    model.network = WiFiNetwork(name: "Home", hasPassword: true)
+    model.isWiFiAuthorized = true
+    model.page = page
+    let window = manageWindow(model)
+    window.contentView = NSHostingView(rootView: ManageView(model: model).environment(\.controlActiveState, .key))
+    return image(of: window)
+}
+let window = manage(.tunnel("office"))
+save("manage", size: NSSize(width: 760, height: window.size.height + 60), [Item(image: window, x: 50, y: 30)])
+save("settings", [Item(image: manage(.general), x: 20, y: 48, scale: 0.8, rows: 40 ... 208, columns: 211 ... 660)])
+save("wifi", [Item(image: manage(.wiFi), x: 20, y: 42, scale: 0.8, rows: 40 ... 222, columns: 211 ... 660)])
 
 // base64 of "peerlight-test-key-not-a-secret!"
 let key = "cGVlcmxpZ2h0LXRlc3Qta2V5LW5vdC1hLXNlY3JldCE=" // gitleaks:allow

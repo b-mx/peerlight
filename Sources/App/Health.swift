@@ -76,6 +76,8 @@ struct TunnelStatus {
     let state: TunnelState
     // with other tunnels that are connected
     var overlaps: [Overlap] = []
+    // when this turns on by itself
+    var wiFi: String?
 
     // requested is nil if there is no pending change
     init(_ tunnel: Tunnel, requested: Bool? = nil, health: TunnelHealth? = nil) {

@@ -1,33 +1,10 @@
-// Menu to manage tunnels, and the main menu
+// The main menu
 
 import Cocoa
 
 private func menuItem(_ title: String, _ action: Selector? = nil, key: String = "") -> NSMenuItem {
     // items without an action are disabled
     return NSMenuItem(title: title, action: action, keyEquivalent: key)
-}
-
-func manageMenu(_ tunnels: [Tunnel], connectAtLaunch: [TunnelName]) -> NSMenu {
-    let menu = NSMenu()
-    for tunnel in tunnels {
-        let launch = menuItem("Connect at launch", #selector(AppDelegate.toggleConnectAtLaunch(_:)))
-        launch.state = connectAtLaunch.contains(tunnel.name) ? .on : .off
-
-        let tunnelItem = menuItem(tunnel.name)
-        tunnelItem.submenu = NSMenu()
-        for item in [
-            launch,
-            menuItem("Edit tunnel…", #selector(AppDelegate.editConfiguration(_:))),
-            .separator(),
-            tunnel.isConnected ? menuItem("Remove tunnel (turn it off first)")
-                : menuItem("Remove tunnel…", #selector(AppDelegate.removeConfiguration(_:))),
-        ] {
-            item.representedObject = tunnel.name
-            tunnelItem.submenu!.addItem(item)
-        }
-        menu.addItem(tunnelItem)
-    }
-    return menu
 }
 
 // The main menu is never visible, but provides the standard shortcuts for windows and the editor

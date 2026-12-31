@@ -30,11 +30,14 @@ _bundle:
     rm -rf {{ app }}
     mkdir -p {{ app }}/Contents/{MacOS,Helpers,Resources}
     cp {{ plist }} {{ app }}/Contents/
+    # releases don't have a repository, so this tells which commit it is built from
+    if [ -e .git ]; then plutil -insert PeerlightCommit -string "$(git describe --always --exclude '*' --dirty=', with changes')" {{ app }}/Contents/Info.plist; fi
     cp Resources/AppIcon.icns Resources/*.pdf LICENSE NOTICE {{ app }}/Contents/Resources/
     cp build/Peerlight {{ app }}/Contents/MacOS/
     cp build/{{ label }} {{ app }}/Contents/Helpers/
     codesign --force --options runtime --sign - --identifier {{ label }} {{ app }}/Contents/Helpers/{{ label }}
-    codesign --force --options runtime --sign - {{ app }}
+    # to see the name of the Wi-Fi
+    codesign --force --options runtime --entitlements Resources/Peerlight.entitlements --sign - {{ app }}
 
 # run the unit tests
 test: (_compile "tests" "" "$(ls Sources/*/*.swift | grep -v /main.swift) Tests/main.swift")

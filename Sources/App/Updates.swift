@@ -38,10 +38,14 @@ func isUpdateCheckDue(last: Date?, now: Date) -> Bool {
     return last.map { abs(now.timeIntervalSince($0)) >= 24 * 60 * 60 } ?? true
 }
 
+// nil for a release, eg: from Homebrew
+let sourceCommit = Bundle.main.object(forInfoDictionaryKey: "PeerlightCommit") as? String
+
 func showUpdate(_ version: String) {
     // Homebrew itself looks for new versions only once a day, so ask it to
     let command = "brew update && brew upgrade peerlight && peerlight"
-    let isFromHomebrew = ["/opt/homebrew", "/usr/local"]
+    // the package can be there as well when this is built from source
+    let isFromHomebrew = sourceCommit == nil && ["/opt/homebrew", "/usr/local"]
         .contains { FileManager.default.fileExists(atPath: $0 + "/opt/peerlight") }
     let how = isFromHomebrew ? "Run this in Terminal to update:\n\n\(command)"
         : "Run this in the folder you installed Peerlight from:\n\ngit pull && just install"

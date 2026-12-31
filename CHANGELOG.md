@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.3.0 - 2026-12-31
+
+- Turn on tunnels by themselves depending on the Wi-Fi: some on networks you trust, others everywhere else. Choose this for each tunnel in *Manage tunnels…*
+- One window to manage tunnels, trusted Wi-Fi and settings, instead of several menus. *Import*, *Settings* and *About* moved there, so the panel only has what you use every day
+- *General* shows when Peerlight is built from source and from which commit, and the instructions to update match that
+
 ## 1.2.0 - 2026-12-31
 
 ### Security

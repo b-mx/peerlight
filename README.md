@@ -63,12 +63,22 @@ The official WireGuard app connects one tunnel at a time. Peerlight drives `wg-q
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/settings.png" alt="The settings window">
+<img src="docs/settings.png" alt="The settings, like opening Peerlight at login">
 <br><b>🚀 Ready when you are</b><br>Open at login, and pick the tunnels that connect at launch.
 </td>
 <td width="50%" valign="top">
 <img src="docs/updates.png" alt="The panel with a highlighted command to update">
 <br><b>⬆️ Easy to update</b><br>Tells you when there is a new version, and never installs anything by itself.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/wifi.png" alt="Two trusted networks, Home is connected">
+<br><b>📶 The right tunnels everywhere</b><br>Turn on some tunnels at home and others on Wi-Fi you don't trust, all by itself.
+</td>
+<td width="50%" valign="top">
+<img src="docs/manage.png" alt="A window with the tunnels on the left, and the details of the selected one on the right">
+<br><b>🗂 One window for the rest</b><br>Manage tunnels, trusted Wi-Fi and settings in one place, so the menu bar stays simple.
 </td>
 </tr>
 </table>
@@ -107,8 +117,16 @@ In this folder, `just doctor` tells you what is missing if something doesn't wor
 ### First tunnel
 
 1. When Peerlight asks to install its helper, approve it with an administrator password. The helper is what connects your tunnels.
-2. Click the menu bar icon and choose *Import configuration…* to add `.conf` files, or all your tunnels at once from the WireGuard app: use *Export Tunnels to Zip…* there and import that file. Tunnels that are already in `/etc/wireguard` show up by themselves. Those in the `etc/wireguard` folder of Homebrew are moved there, because other programs could change them where they were.
+2. Click the menu bar icon and choose *Manage tunnels…*, then *Import…* to add `.conf` files, or all your tunnels at once from the WireGuard app: use *Export Tunnels to Zip…* there and import that file. Tunnels that are already in `/etc/wireguard` show up by themselves. Those in the `etc/wireguard` folder of Homebrew are moved there, because other programs could change them where they were.
 3. Turn on the switch next to the tunnel. Click its name to see the traffic and peers.
+
+### Change tunnels with the Wi-Fi
+
+In *Manage tunnels…*, choose for each tunnel when to turn it on: on trusted Wi-Fi, or on other Wi-Fi. Turn on the network you are on under *Trusted Wi-Fi* in the same window.
+
+Tunnels only change when the network does, so what you turn on or off yourself stays that way until then. Nothing changes without Wi-Fi. Networks without a password are never trusted, because anyone can give a network the name of yours. Don't trust networks with a password that strangers know, like in a hotel.
+
+macOS asks if Peerlight can use your location, as it doesn't tell apps the name of the Wi-Fi without that. Peerlight doesn't use the location itself, and the names of your networks stay on your Mac.
 
 ### Update or uninstall
 

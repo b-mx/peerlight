@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.2.0</string>
+	<string>1.3.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -26,6 +26,10 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 b-mx. Licensed under Apache-2.0.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS needs this to tell Peerlight the name of your Wi-Fi, to turn on the right tunnels. Your location is not used.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS needs this to tell Peerlight the name of your Wi-Fi, to turn on the right tunnels. Your location is not used.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

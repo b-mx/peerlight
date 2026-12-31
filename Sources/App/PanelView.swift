@@ -10,7 +10,12 @@ enum PanelAction {
     case edit(TunnelName, endpoint: String?)
     case retry(TunnelName, Peer)
     case resetTraffic(TunnelName)
-    case importConfigurations, manageTunnels, installInstructions, checkForUpdates, settings, about, quit
+    // open the window to manage tunnels, nil shows the page that was used last
+    case manage(ManagePage?)
+    case setTurnOn(TunnelName, TurnOn)
+    case setTrusted(String, Bool)
+    case remove(TunnelName)
+    case importConfigurations, authorizeWiFi, installInstructions, checkForUpdates, quit
 }
 
 class PanelModel: ObservableObject {
@@ -21,6 +26,12 @@ class PanelModel: ObservableObject {
     @Published var update: String?
     // tunnels that show their details
     @Published var openTunnels: [TunnelName] = []
+    // for the window to manage tunnels
+    @Published var page: ManagePage?
+    @Published var turnOn: [TunnelName: TurnOn] = [:]
+    @Published var trustedWiFi: [String] = []
+    @Published var network: WiFiNetwork?
+    @Published var isWiFiAuthorized = false
     @Published var maxHeight: CGFloat = 800
     var perform: (PanelAction) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
@@ -88,15 +99,10 @@ struct PanelView: View {
             if !model.isWireGuardInstalled {
                 CommandView(title: "WireGuard tools not found…") { model.perform(.installInstructions) }
             }
-            CommandView(title: "Import configuration…") { model.perform(.importConfigurations) }
-            if !model.tunnels.isEmpty {
-                CommandView(title: "Manage tunnels", hasSubmenu: true) { model.perform(.manageTunnels) }
+            if let update = model.update {
+                CommandView(title: "Update to \(update)…", isHighlighted: true) { model.perform(.checkForUpdates) }
             }
-            divider
-            CommandView(title: model.update.map { "Update to \($0)…" } ?? "Check for updates…",
-                        isHighlighted: model.update != nil) { model.perform(.checkForUpdates) }
-            CommandView(title: "Settings…", shortcut: ",") { model.perform(.settings) }
-            CommandView(title: "About Peerlight") { model.perform(.about) }
+            CommandView(title: "Manage tunnels…", shortcut: ",") { model.perform(.manage(nil)) }
             CommandView(title: "Quit Peerlight", shortcut: "q") { model.perform(.quit) }
         }
     }
@@ -109,7 +115,6 @@ struct PanelView: View {
 private struct CommandView: View {
     let title: String
     var shortcut: Character?
-    var hasSubmenu = false
     var isHighlighted = false
     let action: () -> Void
     @ViewState private var isHovered = false
@@ -131,7 +136,6 @@ private struct CommandView: View {
                 if let shortcut = shortcut {
                     Text("⌘\(String(shortcut).uppercased())").foregroundColor(isHovered ? .white : Theme.inkMuted)
                 }
-                if hasSubmenu { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
             }
             .foregroundColor(isHovered ? .white : isHighlighted ? Theme.accentText : Theme.ink)
             .padding(.horizontal, 12).frame(height: 24)

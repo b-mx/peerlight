@@ -11,7 +11,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     private var panel: Panel?
     private var panelClosedAt: TimeInterval = 0
     private let helper = HelperClient()
-    private var settings: NSWindow?
+    // to manage tunnels
+    private var window: NSWindow?
 
     // state, only accessed from the main thread
     private(set) var tunnels: [Tunnel] = []
@@ -22,6 +23,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     private var mutedUntil: [TunnelName: Date] = [:]
     private let network = NWPathMonitor()
     private var networkChange: DispatchWorkItem?
+    private let wiFi = WiFi()
+    private var isAskingToTrust = false
+    private var wiFiSwitcher = WiFiSwitcher(
+        place: UserDefaults.standard.string(forKey: Setting.wiFiPlace).flatMap(WiFiPlace.init)
+    )
+    private var trustedWiFi: [String] {
+        get { return UserDefaults.standard.stringArray(forKey: Setting.trustedWiFi) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: Setting.trustedWiFi) }
+    }
     // changes that are in progress
     private var requested: [TunnelName: Bool] = [:]
 
@@ -29,6 +39,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     var connectAtLaunch: [TunnelName] {
         get { return UserDefaults.standard.stringArray(forKey: Setting.connectAtLaunch) ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: Setting.connectAtLaunch) }
+    }
+
+    // where tunnels turn on by themselves
+    var wiFiRules: [TunnelName: WiFiPlace] {
+        get {
+            return (UserDefaults.standard.dictionary(forKey: Setting.wiFiRules) as? [String: String] ?? [:])
+                .compactMapValues(WiFiPlace.init)
+        }
+        set { UserDefaults.standard.set(newValue.mapValues { $0.rawValue }, forKey: Setting.wiFiRules) }
     }
 
     // names of tunnels that show their details in the panel
@@ -110,10 +129,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     // called once the helper is available
     private func start() {
-        updateState {
+        updateState { [self] in
             for tunnel in self.tunnels where !tunnel.isConnected && self.connectAtLaunch.contains(tunnel.name) {
                 self.setTunnel(tunnel.name, connected: true)
             }
+            wiFi.onAuthorizationChanged = { self.updateWiFi() }
+            // without this the tunnels silently stay off, so ask again if it was lost
+            if !wiFiRules.isEmpty { wiFi.authorize() }
+            updateWiFi()
         }
         // continuously sample traffic so the chart has history when the panel is opened,
         // common mode is required to keep updating while a menu is open
@@ -128,7 +151,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         network.pathUpdateHandler = { [weak self] path in
             self?.networkChange?.cancel()
             guard path.status == .satisfied else { return }
-            let change = DispatchWorkItem { self?.refreshEndpoints() }
+            let change = DispatchWorkItem {
+                self?.updateWiFi()
+                self?.refreshEndpoints()
+            }
             self?.networkChange = change
             DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: change)
         }
@@ -179,6 +205,55 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         } }
     }
 
+    // MARK: Wi-Fi
+
+    private func updateWiFi() {
+        guard !isAskingToTrust else { return }
+        let network = wiFi.network
+        // the first time, as tunnels for other networks would turn on at home
+        if let network = network, network.hasPassword, !wiFiRules.isEmpty, trustedWiFi.isEmpty, wiFiSwitcher.place == nil {
+            isAskingToTrust = true
+            if showAlert("Do you trust “\(network.name)”?", "Peerlight turns on different tunnels for Wi-Fi networks you "
+                + "trust, like the one at home. You can change this in Manage tunnels > Trusted Wi-Fi.",
+                buttons: ["Trust", "Don't Trust"]) == 0 { trustedWiFi = [network.name] }
+            isAskingToTrust = false
+        }
+        let connected = Set(tunnels.filter { requested[$0.name] ?? $0.isConnected }.map { $0.name })
+        // tunnels can be removed outside of Peerlight
+        let rules = wiFiRules.filter { rule in tunnels.contains { $0.name == rule.key } }
+        let (off, on) = wiFiSwitcher.update(network, trusted: trustedWiFi, rules: rules, connected: connected)
+        UserDefaults.standard.set(wiFiSwitcher.place?.rawValue, forKey: Setting.wiFiPlace)
+        // the helper does this in the same order
+        off.forEach { setTunnel($0, connected: false) }
+        on.forEach { turnOn($0) }
+        update()
+    }
+
+    // This can fail until the user logged in on the web page of a network, so try again for a while
+    private func turnOn(_ name: TunnelName, attempts: Int = 8) {
+        setTunnel(name, connected: true, onFailure: attempts == 1 ? nil : { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                guard let self = self, self.wiFiRules[name] == self.wiFiSwitcher.place, self.requested[name] == nil,
+                      self.tunnels.contains(where: { $0.name == name && !$0.isConnected }) else { return }
+                self.turnOn(name, attempts: attempts - 1)
+            }
+        })
+    }
+
+    private func setTurnOn(_ name: TunnelName, _ choice: TurnOn) {
+        connectAtLaunch = connectAtLaunch.filter { $0 != name } + (choice == .atLaunch ? [name] : [])
+        wiFiRules[name] = choice.place
+        update()
+        guard let place = choice.place else { return }
+        wiFi.authorize()
+        if place == wiFiSwitcher.place, tunnels.contains(where: { $0.name == name && !$0.isConnected }) { turnOn(name) }
+    }
+
+    private func setTrusted(_ name: String, _ isTrusted: Bool) {
+        trustedWiFi = trustedWiFi.filter { $0 != name } + (isTrusted ? [name] : [])
+        updateWiFi()
+    }
+
     // MARK: Recovery
 
     // The helper only does this for peers without a recent handshake. This doesn't request handshakes, as that would
@@ -218,10 +293,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     // show the current state in the menu bar and the panel
     private func update() {
+        let rules = wiFiRules, trusted = trustedWiFi, network = rules.isEmpty && window?.isVisible != true ? nil : wiFi.network
         let statuses = tunnels.map { tunnel -> TunnelStatus in
             var status = TunnelStatus(tunnel, requested: requested[tunnel.name],
                                       health: tunnel.interface.flatMap { health[$0] })
             status.overlaps = overlaps[tunnel.name] ?? []
+            status.wiFi = rules[tunnel.name].map { wiFiDescription($0, network, trusted: trusted) }
             return status
         }
         // no reminder in the menu bar for those who turned the checks off
@@ -233,13 +310,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         statusItem.button?.setAccessibilityLabel(description)
 
         model.tunnels = statuses
+        model.turnOn = Dictionary(connectAtLaunch.map { ($0, .atLaunch) }, uniquingKeysWith: { $1 })
+            .merging(rules.mapValues { $0 == .trusted ? .trustedWiFi : .otherWiFi }) { $1 }
+        model.trustedWiFi = trusted
+        model.network = network
+        model.isWiFiAuthorized = wiFi.isAuthorized
     }
 
-    private func setTunnel(_ name: TunnelName, connected: Bool) {
+    // onFailure replaces the message for the user
+    private func setTunnel(_ name: TunnelName, connected: Bool, onFailure: (() -> Void)? = nil) {
         func fail(_ message: String) {
             DispatchQueue.main.async {
                 self.requested[name] = nil
                 self.update()
+                if let onFailure = onFailure { return onFailure() }
                 showAlert("Failed to turn \(connected ? "on" : "off") \(name)", message)
             }
         }
@@ -364,60 +448,35 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         case let .resetTraffic(name):
             guard let interface = tunnels.first(where: { $0.name == name })?.interface else { return }
             model.traffic[interface]?.reset()
-        case .manageTunnels:
-            manageMenu(tunnels, connectAtLaunch: connectAtLaunch)
-                .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        case let .manage(page): closePanel { showManage(page) }
+        case let .setTurnOn(name, choice): setTurnOn(name, choice)
+        case let .setTrusted(name, isTrusted): setTrusted(name, isTrusted)
+        case .authorizeWiFi: wiFi.authorize()
+        case let .remove(name):
+            if let tunnel = tunnels.first(where: { $0.name == name }) { remove(tunnel) }
         case let .edit(name, endpoint):
             guard let tunnel = tunnels.first(where: { $0.name == name }) else { return }
             closePanel { edit(tunnel, selecting: endpoint) }
         case .importConfigurations: closePanel(importConfigurations)
         case .installInstructions: closePanel(showInstallInstructions)
         case .checkForUpdates: closePanel(checkForUpdates)
-        case .settings: closePanel(showSettings)
-        case .about: closePanel(showAbout)
         case .quit: NSApp.terminate(nil)
         }
     }
 
     // MARK: Actions
 
-    // tunnel related actions have the name of the tunnel as represented object
-    func tunnel(for sender: NSMenuItem) -> Tunnel? {
-        return tunnels.first { $0.name == sender.representedObject as? String }
-    }
-
-    @objc func toggleConnectAtLaunch(_ sender: NSMenuItem) {
-        guard let name = tunnel(for: sender)?.name else { return }
-        connectAtLaunch = connectAtLaunch.contains(name) ? connectAtLaunch.filter { $0 != name }
-            : connectAtLaunch + [name]
-    }
-
     private func showInstallInstructions() {
         showAlert("WireGuard tools not found", "Install these using Homebrew and open Peerlight again:\n\n"
             + "brew install wireguard-tools")
     }
 
-    private func showSettings() {
+    private func showManage(_ page: ManagePage?) {
+        if let page = page ?? model.page ?? tunnels.first.map({ .tunnel($0.name) }) { model.page = page }
+        let window = self.window ?? manageWindow(model)
+        self.window = window
         NSApp.activate(ignoringOtherApps: true)
-        // create it again, as the login item might have been changed in System Settings
-        settings?.close()
-        settings = settingsWindow()
-        settings?.makeKeyAndOrderFront(nil)
-    }
-
-    func showAbout() {
-        NSApp.activate(ignoringOtherApps: true)
-        let link = "github.com/b-mx/peerlight"
-        let centered = NSMutableParagraphStyle()
-        centered.alignment = .center
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .credits: NSAttributedString(string: link, attributes: [
-                .link: "https://" + link,
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                .paragraphStyle: centered,
-            ]),
-            // the build number is the same as the version, don't show it twice
-            .version: "",
-        ])
+        window.makeKeyAndOrderFront(nil)
+        update()
     }
 }

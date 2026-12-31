@@ -221,10 +221,6 @@ extension AppDelegate {
         )
     }
 
-    @objc func editConfiguration(_ sender: NSMenuItem) {
-        if let tunnel = tunnel(for: sender) { edit(tunnel) }
-    }
-
     // selecting is the text to select when the editor opens
     func edit(_ tunnel: Tunnel, selecting selection: String? = nil) {
         let name = tunnel.name
@@ -258,8 +254,7 @@ extension AppDelegate {
         updateState()
     }
 
-    @objc func removeConfiguration(_ sender: NSMenuItem) {
-        guard let tunnel = tunnel(for: sender) else { return }
+    func remove(_ tunnel: Tunnel) {
         let name = tunnel.name
 
         // wg-quick needs the configuration file to bring the tunnel down
@@ -275,6 +270,7 @@ extension AppDelegate {
         }
         if deleted {
             connectAtLaunch.removeAll { $0 == name }
+            wiFiRules[name] = nil
             openTunnels.removeAll { $0 == name }
         }
         updateState()

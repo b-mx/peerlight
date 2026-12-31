@@ -74,13 +74,43 @@ test("Tunnel names") {
     }
 }
 
-test("Manage tunnels menu") {
-    let menus = manageMenu([connectedTunnel, Tunnel(name: "home")], connectAtLaunch: ["home"]).items
-        .map { $0.submenu!.items }
-    expectEqual(menus.map { $0[0].state }, [.off, .on])
-    expect(menus.joined().allSatisfy { $0.isSeparatorItem || $0.representedObject != nil })
-    // a connected tunnel can't be removed
-    expectEqual(menus.map { $0.last?.action != nil }, [false, true])
+test("Wi-Fi") {
+    let home = WiFiNetwork(name: "Home", hasPassword: true), cafe = WiFiNetwork(name: "Cafe", hasPassword: false)
+    let rules: [TunnelName: WiFiPlace] = ["lab1": .trusted, "lab2": .trusted, "travel": .other]
+    var switcher = WiFiSwitcher(place: nil), connected: Set<TunnelName> = ["manual"]
+    // applies the changes, returns the tunnels that are connected after that
+    func move(_ network: WiFiNetwork?, trusted: [String] = ["Home"]) -> [TunnelName] {
+        let (off, on) = switcher.update(network, trusted: trusted, rules: rules, connected: connected)
+        connected = connected.subtracting(off).union(on)
+        return connected.sorted()
+    }
+    expectEqual(move(home), ["lab1", "lab2", "manual"])
+    // sleep, a cable, or a name that isn't known
+    expectEqual(move(nil), ["lab1", "lab2", "manual"])
+    expectEqual(move(cafe), ["manual", "travel"])
+    // turned off by the user, other changes of the same network don't turn it on again
+    connected = ["lab1"]
+    expectEqual(move(cafe), ["lab1"])
+    expectEqual(move(nil), ["lab1"])
+    expectEqual(move(cafe), ["lab1"])
+    // the next network does, and leaves the lab that was turned on by the user alone
+    expectEqual(move(WiFiNetwork(name: "Hotel", hasPassword: true)), ["lab1", "travel"])
+    expectEqual(move(home), ["lab1", "lab2"])
+    // a copy without a password isn't trusted, and trusting can be undone
+    expectEqual(move(WiFiNetwork(name: "Home", hasPassword: false)), ["travel"])
+    expectEqual(move(home), ["lab1", "lab2"])
+    expectEqual(move(home, trusted: []), ["travel"])
+
+    // after opening Peerlight elsewhere, with a tunnel that was left on
+    switcher = WiFiSwitcher(place: .trusted)
+    connected = ["lab1"]
+    expectEqual(move(cafe), ["travel"])
+
+    expectEqual(wiFiDescription(.trusted, home, trusted: ["Home"]), "Turns on with trusted Wi-Fi, like “Home”")
+    expectEqual(wiFiDescription(.other, home, trusted: ["Home"]), "Turns on with other Wi-Fi")
+
+    // the choices match the rules
+    expectEqual(TurnOn.allCases.map { $0.place }, [nil, nil, .trusted, .other])
 }
 
 test("Standard shortcuts") {

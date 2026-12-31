@@ -28,16 +28,17 @@ struct TunnelDetails: View {
                 if !status.peers.isEmpty, UserDefaults.standard.bool(forKey: Setting.showPeers) { PeerList(status: status, perform: perform).padding(.top, 8) }
             }
             ForEach(overlapSummary(status.overlaps.filter { $0.isSame }), id: \.self) {
-                overlap("Also in \($0). Only one tunnel gets this traffic.", Theme.danger)
+                extra("Also in \($0). Only one tunnel gets this traffic.", Theme.danger)
             }
             ForEach(overlapSummary(status.overlaps.filter { !$0.isSame }), id: \.self) {
-                overlap("Goes through \($0)", Theme.inkMuted)
+                extra("Goes through \($0)", Theme.inkMuted)
             }
+            if let wiFi = status.wiFi { extra(wiFi, Theme.inkMuted) }
             HStack(spacing: 12) {
                 Text(([status.tunnel.interface].compactMap { $0 } + status.tunnel.addresses).joined(separator: ", "))
                     .font(code).foregroundColor(Theme.inkMuted).selectable()
                 Spacer(minLength: 0)
-                Button("Edit tunnel…") { perform(.edit(status.tunnel.name, endpoint: nil)) }
+                Button("Edit tunnel…") { perform(.manage(.tunnel(status.tunnel.name))) }
                     .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.accentText).fixedSize()
             }
             .frame(minHeight: 24).padding(.top, 4)
@@ -59,7 +60,7 @@ struct TunnelDetails: View {
         .font(.system(size: 11)).foregroundColor(Theme.inkMuted).frame(height: 20)
     }
 
-    private func overlap(_ text: String, _ color: Color) -> some View {
+    private func extra(_ text: String, _ color: Color) -> some View {
         Text(text).font(.system(size: 11)).foregroundColor(color)
             .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
     }
