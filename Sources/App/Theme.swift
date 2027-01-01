@@ -19,6 +19,8 @@ enum Theme {
     static var danger: Color { return color(0xB3261E, 0xFF9385, .systemRed) }
     static var dangerSoft: Color { return color(0xFBE9E7, 0x3E1B2C, .systemRed, opacity: 0.12) }
     static var onDanger: Color { return color(0xFBE9E7, 0x3E1B2C, .white) }
+    // the orange of macOS is too light to read as small text
+    static var notice: Color { return Color(adaptive(hex(0x9A4B00), hex(0xFFB366))) }
     static var online: Color { return color(0x1E8E3E, 0x3DD68C, .systemGreen) }
     static var received: Color { return color(0x3A4FE0, 0x6B7CF5, .systemBlue) }
     static var sent: Color { return color(0x00839E, 0x2BB0BE, .systemOrange) }
@@ -41,7 +43,11 @@ enum Theme {
     // opacity only applies to the system color
     private static func color(_ light: NSColor, _ dark: NSColor, _ system: NSColor, opacity: Double = 1) -> Color {
         if UserDefaults.standard.bool(forKey: Setting.systemColors) { return Color(system).opacity(opacity) }
-        return Color(NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+        return Color(adaptive(light, dark))
+    }
+
+    private static func adaptive(_ light: NSColor, _ dark: NSColor) -> NSColor {
+        return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
 }
 

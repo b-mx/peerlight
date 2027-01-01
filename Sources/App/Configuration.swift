@@ -120,6 +120,22 @@ func issueSummary(_ issues: [ConfigurationIssue]) -> String {
     return lines.joined(separator: "\n")
 }
 
+func tunnelNameDialog(file: String, suggestion: TunnelName, problem: String? = nil) -> (NSAlert, NSTextField) {
+    let field = NSTextField(string: suggestion)
+    field.frame = NSRect(x: 0, y: 0, width: 230, height: 24)
+    field.setAccessibilityLabel("Name of the tunnel")
+
+    let alert = NSAlert()
+    alert.messageText = "Choose a name for this tunnel"
+    alert.informativeText = problem ?? "“\(file)” can't be used. WireGuard allows at most 15 characters: letters, numbers "
+        + "and _ = + . -"
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Import")
+    alert.addButton(withTitle: "Skip")
+    alert.window.initialFirstResponder = field
+    return (alert, field)
+}
+
 func configurationEditor(name: String, text: String, connected: Bool) -> (NSAlert, ConfigurationTextView) {
     let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 300))
     scrollView.hasVerticalScroller = true
@@ -178,6 +194,19 @@ extension AppDelegate {
                                  prompt: prompt)
     }
 
+    // ask for another name when the one of the file can't be used, nil to skip the file
+    private func validName(_ name: String, isTaken: (TunnelName) -> Bool) -> TunnelName? {
+        var result = name
+        while !isValidTunnelName(result) || (result != name && isTaken(result)) {
+            let problem = isValidTunnelName(result) ? "A tunnel named \(result) already exists." : nil
+            let (alert, field) = tunnelNameDialog(file: name, suggestion: problem == nil ? suggestedTunnelName(result) : result,
+                                                  problem: problem)
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            result = field.stringValue.trimmingCharacters(in: .whitespaces)
+        }
+        return result
+    }
+
     func importConfigurations() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
@@ -188,8 +217,11 @@ extension AppDelegate {
         guard panel.runModal() == .OK else { return }
 
         var accepted: [(name: TunnelName, contents: String)] = [], problems: [String] = []
-        for file in panel.urls.flatMap({ configurationFiles(in: $0, &problems) }) {
-            if tunnels.contains(where: { $0.name == file.name }) || accepted.contains(where: { $0.name == file.name }) {
+        for var file in panel.urls.flatMap({ configurationFiles(in: $0, &problems) }) {
+            let isTaken = { name in self.tunnels.contains { $0.name == name } || accepted.contains { $0.name == name } }
+            guard let name = validName(file.name, isTaken: isTaken) else { continue }
+            file.name = name
+            if isTaken(name) {
                 problems.append("\(file.name): A tunnel with this name already exists.")
             } else if acceptConfiguration(file.name, file.contents) {
                 accepted.append(file)

@@ -97,7 +97,7 @@ private struct PeerList: View {
                 if health?.state == .failing {
                     FailingPeerView(name: status.tunnel.name, peer: peer, health: health!, perform: perform)
                 } else {
-                    PeerView(peer: peer, health: health)
+                    PeerView(name: status.tunnel.name, peer: peer, health: health, perform: perform)
                 }
             }
             if visible < status.peers.count {
@@ -115,8 +115,10 @@ private extension Peer {
 }
 
 private struct PeerView: View {
+    let name: TunnelName
     let peer: Peer
     let health: PeerHealth?
+    let perform: (PanelAction) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -129,7 +131,16 @@ private struct PeerView: View {
                         .foregroundColor(Theme.inkMuted).fixedSize()
                 }
                 .frame(minHeight: 16)
-                Text(peer.subtitle).font(code).foregroundColor(Theme.inkMuted).selectable()
+                HStack(alignment: .top, spacing: 8) {
+                    Text(peer.subtitle).font(code).selectable()
+                    Spacer(minLength: 0)
+                    if !peer.hasPresharedKey {
+                        Button("No preshared key") { perform(.manage(.tunnel(name))) }
+                            .buttonStyle(PlainButtonStyle()).font(.system(size: 11)).foregroundColor(Theme.notice).fixedSize()
+                            .help("A preshared key protects against future quantum computers. Click for more.")
+                    }
+                }
+                .foregroundColor(Theme.inkMuted)
             }
         }
         .padding(.vertical, 3)

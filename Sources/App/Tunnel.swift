@@ -34,6 +34,7 @@ struct Tunnel {
                 case "address" where !inPeer: addresses += values
                 case "table" where !inPeer: hasRoutes = values.first?.lowercased() != "off"
                 case "endpoint" where inPeer: peers[peers.count - 1].endpoint = values.first
+                case "presharedkey" where inPeer: peers[peers.count - 1].hasPresharedKey = !values.isEmpty
                 case "allowedips" where inPeer: peers[peers.count - 1].allowedIPs += values
                 default: break
                 }
@@ -43,9 +44,19 @@ struct Tunnel {
     }
 }
 
+// Empty without peers. Doesn't say that a tunnel is safe, as only the user knows how the key got to the other side.
+func presharedKeySummary(_ peers: [Peer]) -> [String] {
+    let missing = peers.filter { !$0.hasPresharedKey }
+    if peers.isEmpty { return [] }
+    if missing.isEmpty { return [peers.count == 1 ? "Set" : "Set for all peers"] }
+    if missing.count == peers.count { return ["None"] }
+    return missing.map { "Missing for \($0.endpoint ?? $0.allowedIPs.first ?? "a peer without endpoint")" }
+}
+
 struct Peer: Equatable {
     var endpoint: String?
     var allowedIPs: [String] = []
+    var hasPresharedKey = false
 
     // same as the helper uses to identify peers: allowed IPs the way they are written by wg
     var id: String {

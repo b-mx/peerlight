@@ -10,7 +10,7 @@ enum HelperConstants {
     // the first place where wg-quick itself looks for configurations
     static let configurations = "/etc/wireguard"
     // increase on every change to the helper, to have the app update an installed helper
-    static let version = "2"
+    static let version = "3"
 }
 
 // name of the tunnel, this is the name of the configuration file without .conf

@@ -61,7 +61,7 @@ let connectedTunnel = Tunnel(name: "office", interface: "utun1", configuration: 
 test("Tunnel configuration") {
     expectEqual(connectedTunnel.addresses, ["192.0.2.2/32", "2001:db8::2/128"])
     expectEqual(connectedTunnel.peers, [
-        Peer(endpoint: "192.0.2.1:51820", allowedIPs: ["198.51.100.0/24"]),
+        Peer(endpoint: "192.0.2.1:51820", allowedIPs: ["198.51.100.0/24"], hasPresharedKey: true),
         Peer(endpoint: nil, allowedIPs: ["203.0.113.0/24", "2001:db8:1::/48"]),
     ])
     expectEqual(Tunnel(name: "a", configuration: "nonsense\n=\nEndpoint = a:1").peers, [])
@@ -477,6 +477,12 @@ test("Configuration scripts") {
     }
 }
 
+test("Suggested tunnel names") {
+    expectEqual(suggestedTunnelName("example-laptop_development"), "example-laptop_")
+    expectEqual(suggestedTunnelName("my tunnel é"), "my-tunnel--")
+    expect(isValidTunnelName(suggestedTunnelName("too long for a tunnel\n")))
+}
+
 test("Import") {
     func shell(_ command: String, in directory: String) throws -> String {
         let process = Process(), output = Pipe()
@@ -503,8 +509,8 @@ test("Import") {
             let files = configurationFiles(in: URL(fileURLWithPath: directory + "/" + name), &problems)
             return (files.map { "\($0.name)=\($0.contents)" }.sorted(), problems.count)
         }
-        expectEqual(files("all.zip").files, ["-x=dash", "home=home\n", "office=office"])
-        expectEqual(files("all.zip").problems, 2)
+        expectEqual(files("all.zip").files, ["-x=dash", "home=home\n", "office=office", "too long for a tunnel=bad"])
+        expectEqual(files("all.zip").problems, 1)
         expectEqual(files("home.conf").files, ["home=home\n"])
         for name in ["empty.zip", "broken.zip", "missing.zip", "big.conf", "missing.conf"] {
             expectEqual(files(name).files, [])
@@ -530,6 +536,21 @@ test("Only public configuration leaves the helper") {
     let tunnel = Tunnel(name: "office", interface: "utun1", configuration: text)
     expectEqual(tunnel.peers, connectedTunnel.peers)
     expectEqual(tunnel.addresses, connectedTunnel.addresses)
+    // none of these is a key
+    for line in ["PresharedKey =", "PresharedKey = # later", "# PresharedKey = \(testKey)",
+                 "PresharedKey = " + String(repeating: "A", count: 43) + "="] {
+        expect(!WireGuard.publicConfiguration("[Peer]\n" + line).contains("Preshared"), line)
+    }
+}
+
+test("Preshared keys") {
+    let with = Peer(endpoint: "192.0.2.1:51820", hasPresharedKey: true), without = Peer(endpoint: "192.0.2.2:51820")
+    expectEqual(presharedKeySummary([]), [])
+    expectEqual(presharedKeySummary([without, without]), ["None"])
+    expectEqual(presharedKeySummary([with]), ["Set"])
+    expectEqual(presharedKeySummary([with, with]), ["Set for all peers"])
+    expectEqual(presharedKeySummary([with, without, Peer(allowedIPs: ["10.0.0.0/8"])]),
+                ["Missing for 192.0.2.2:51820", "Missing for 10.0.0.0/8"])
 }
 
 test("Peer status") {

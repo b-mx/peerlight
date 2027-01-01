@@ -23,7 +23,10 @@ func example(_ name: TunnelName, _ interface: String?, _ address: String,
              _ peers: [(endpoint: String, allowedIPs: String, handshake: Double?)]) -> TunnelStatus
 {
     let tunnel = Tunnel(name: name, interface: interface, configuration: "[Interface]\nAddress = \(address)\n"
-        + peers.map { "[Peer]\nEndpoint = \($0.endpoint)\nAllowedIPs = \($0.allowedIPs)" }.joined(separator: "\n"))
+        + peers.map {
+            "[Peer]\nEndpoint = \($0.endpoint)\nAllowedIPs = \($0.allowedIPs)"
+                + ($0.endpoint == "203.0.113.40:51820" ? "" : "\nPresharedKey = hidden")
+        }.joined(separator: "\n"))
     var health = TunnelHealth()
     for time in [0.0, 5, 40] {
         health.update(Dictionary(uniqueKeysWithValues: zip(tunnel.peers, peers).map { peer, example in
@@ -223,7 +226,7 @@ save("recovery", [
     Item(image: panel([office]), x: 40, y: 140, rows: 26 ... 78),
 ])
 save("overlap", [crop(panel([overlapping], open: ["client"]), 210 ... 334)])
-save("updates", [crop(panel([office], update: "1.3.0"), 26 ... 158)])
+save("updates", [crop(panel([office], update: "1.4.0"), 26 ... 158)])
 save("colors", [
     Item(image: light, x: 20, y: 28, scale: 0.55),
     Item(image: panel([office], open: ["office"], systemColors: true), x: 204, y: 28, scale: 0.55),
@@ -244,6 +247,7 @@ func manage(_ page: ManagePage) -> NSImage {
 }
 let window = manage(.tunnel("office"))
 save("manage", size: NSSize(width: 760, height: window.size.height + 60), [Item(image: window, x: 50, y: 30)])
+save("preshared-key", [crop(light, 210 ... 334)])
 save("settings", [Item(image: manage(.general), x: 20, y: 48, scale: 0.8, rows: 40 ... 208, columns: 211 ... 660)])
 save("wifi", [Item(image: manage(.wiFi), x: 20, y: 42, scale: 0.8, rows: 40 ... 222, columns: 211 ... 660)])
 
@@ -273,3 +277,7 @@ let commands = dialog {
 }
 // without the icon, as only a complete app has that
 save("import", [Item(image: commands, x: (400 - commands.size.width) / 2, y: 11, rows: 92 ... 300)])
+
+let longName = "office-notebook_development"
+let naming = dialog { tunnelNameDialog(file: longName, suggestion: suggestedTunnelName(longName)).0.runModal() }
+save("import-name", [Item(image: naming, x: (400 - naming.size.width) / 2, y: 17, rows: 92 ... 288)])

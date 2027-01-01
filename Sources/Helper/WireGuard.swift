@@ -60,9 +60,11 @@ struct WireGuard {
     // Any process can ask the helper for configurations, so only pass on what is needed for display
     // instead of trying to remove everything that is secret (eg: keys, but also commands can contain credentials).
     static func publicConfiguration(_ text: String) -> String {
-        return text.components(separatedBy: .newlines).filter {
-            $0.range(of: "^\\s*(\\[|(Address|Table|Endpoint|AllowedIPs)\\s*=)",
-                     options: [.regularExpression, .caseInsensitive]) != nil
+        return text.components(separatedBy: .newlines).compactMap { line in
+            let matches = { line.range(of: "^\\s*" + $0, options: [.regularExpression, .caseInsensitive]) != nil }
+            // only whether there is a key, one that is all zeros is the same as none
+            if matches("PresharedKey\\s*=\\s*(?!A{43}=)[^\\s#]") { return "PresharedKey = hidden" }
+            return matches("(\\[|(Address|Table|Endpoint|AllowedIPs)\\s*=)") ? line : nil
         }.joined(separator: "\n")
     }
 

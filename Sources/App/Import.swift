@@ -5,6 +5,7 @@ import Foundation
 // a real configuration is much smaller, this is to not run out of memory
 private let sizeLimit = 1_000_000
 
+// names come from the files, so they can be invalid as tunnel name
 func configurationFiles(in url: URL, _ problems: inout [String]) -> [(name: TunnelName, contents: String)] {
     var files: [(path: String, data: Data?)] = [(url.lastPathComponent, nil)]
     if url.pathExtension.lowercased() == "zip" {
@@ -22,11 +23,6 @@ func configurationFiles(in url: URL, _ problems: inout [String]) -> [(name: Tunn
 
     return files.compactMap { path, data in
         let file = (path as NSString).lastPathComponent, name = (file as NSString).deletingPathExtension
-        guard isValidTunnelName(name) else {
-            problems.append("\(file): The file name is used as tunnel name. It can be at most 15 characters, using only "
-                + "letters, numbers and _ = + . -")
-            return nil
-        }
         guard let data = data, data.count <= sizeLimit, let text = String(data: data, encoding: .utf8) else {
             problems.append("\(file): This is not a text file.")
             return nil
@@ -34,6 +30,11 @@ func configurationFiles(in url: URL, _ problems: inout [String]) -> [(name: Tunn
         // wg-quick does not handle Windows line endings
         return (name, text.replacingOccurrences(of: "\r\n", with: "\n"))
     }
+}
+
+// as close to the name of the file as possible
+func suggestedTunnelName(_ name: String) -> TunnelName {
+    return String(name.map { isValidTunnelName(String($0)) ? $0 : "-" }.prefix(15))
 }
 
 // Names are patterns to unzip. Putting special characters in a set matches them as they are, also a - that would

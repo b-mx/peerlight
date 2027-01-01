@@ -135,6 +135,7 @@ private struct TunnelPage: View {
     let model: PanelModel
 
     private var name: TunnelName { return status.tunnel.name }
+    private var isMissingKey: Bool { return status.tunnel.peers.contains { !$0.hasPresharedKey } }
 
     var body: some View {
         Form {
@@ -155,14 +156,27 @@ private struct TunnelPage: View {
                 Row(status.peers.count == 1 ? "Endpoint" : "Endpoints") {
                     value(status.tunnel.peers.map { $0.endpoint ?? "No endpoint" })
                 }
+                if !status.tunnel.peers.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Row("Preshared key") { value(presharedKeySummary(status.tunnel.peers), isMissingKey ? Theme.notice : .secondary) }
+                        if isMissingKey {
+                            HStack {
+                                Text("Protects against future quantum computers.").foregroundColor(.secondary)
+                                Spacer()
+                                Link("Learn more", destination: URL(string: "https://github.com/b-mx/peerlight#preshared-keys")!)
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                }
                 Row("Configuration") { Button("Edit…") { model.perform(.edit(name, endpoint: nil)) } }
             }
         }
         .grouped()
     }
 
-    private func value(_ lines: [String]) -> some View {
-        Text(lines.joined(separator: "\n")).foregroundColor(.secondary).multilineTextAlignment(.trailing)
+    private func value(_ lines: [String], _ color: Color = .secondary) -> some View {
+        Text(lines.joined(separator: "\n")).foregroundColor(color).multilineTextAlignment(.trailing)
     }
 }
 

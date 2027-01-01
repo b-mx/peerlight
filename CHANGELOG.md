@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.4.0 - 2027-01-01
+
+- The panel and *Manage tunnels…* show which peers have no preshared key, which protects recorded traffic against future quantum computers. The README explains how to add one
+- Peerlight asks for your password once to update its helper, which now tells the app whether there is a key, but never the key itself
+- Importing a file with a name that WireGuard doesn't allow, eg: longer than 15 characters, asks for another name instead of failing
+
 ## 1.3.0 - 2026-12-31
 
 - Turn on tunnels by themselves depending on the Wi-Fi: some on networks you trust, others everywhere else. Choose this for each tunnel in *Manage tunnels…*
