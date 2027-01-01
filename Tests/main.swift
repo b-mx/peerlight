@@ -549,6 +549,21 @@ test("Preshared keys") {
     expectEqual(presharedKeySummary([without, without]), ["None"])
     expectEqual(presharedKeySummary([with]), ["Set"])
     expectEqual(presharedKeySummary([with, with]), ["Set for all peers"])
+
+    // what the running tunnel uses wins over the configuration, unless it isn't known or the tunnel is off
+    func hasKey(configured: Bool, running: [Double], interface: TunnelInterface? = "utun1") -> Bool {
+        var health = TunnelHealth()
+        health.update(["10.0.0.1/32": [0, 0] + running], now: Date(), time: 0)
+        let tunnel = Tunnel(name: "a", interface: interface, configuration: "[Peer]\nAllowedIPs = 10.0.0.1/32\n"
+            + (configured ? "PresharedKey = hidden" : ""))
+        let status = TunnelStatus(tunnel, health: health)
+        expectEqual(status.peers[0].peer.hasPresharedKey, status.tunnel.peers[0].hasPresharedKey)
+        return status.tunnel.peers[0].hasPresharedKey
+    }
+    expect(hasKey(configured: false, running: [1]))
+    expect(!hasKey(configured: true, running: [0]))
+    expect(hasKey(configured: true, running: []))
+    expect(hasKey(configured: true, running: [0], interface: nil))
     expectEqual(presharedKeySummary([with, without, Peer(allowedIPs: ["10.0.0.0/8"])]),
                 ["Missing for 192.0.2.2:51820", "Missing for 10.0.0.0/8"])
 }
@@ -557,7 +572,7 @@ test("Peer status") {
     let dump = "utun4\t\(testKey)\tpublic\t51820\toff\n"
         + "utun4\tpublic\t\(testKey)\t192.0.2.1:51820\t10.0.0.0/8,::/0\t1700000000\t12\t345\t25\n"
         + "utun4\tother\t(none)\t(none)\t192.0.2.0/24\t0\t0\t0\toff\n"
-    let expected = ["utun4": ["10.0.0.0/8,::/0": [1_700_000_000.0, 345], "192.0.2.0/24": [0, 0]]]
+    let expected = ["utun4": ["10.0.0.0/8,::/0": [1_700_000_000.0, 345, 1], "192.0.2.0/24": [0, 0, 0]]]
     expectEqual(WireGuard.peerStatus(fromDump: dump), expected)
     expectEqual(WireGuard.peerStatus(fromDump: "Unable to access interface\n"), [:])
 }
@@ -629,7 +644,7 @@ test("Helper over XPC") {
         proxy.setTunnel("wg0", connected: true) { expectEqual($0, nil); done.signal() }
         proxy.setTunnel("wg0", connected: false) { expectEqual($0, "down wg0.conf\n"); done.signal() }
         proxy.setTunnel("../wg0", connected: true) { expectEqual($0, "Invalid tunnel name."); done.signal() }
-        proxy.getPeerStatus { expectEqual($0, ["utun9": ["0.0.0.0/0": [17, 148]]]); done.signal() }
+        proxy.getPeerStatus { expectEqual($0, ["utun9": ["0.0.0.0/0": [17, 148, 0]]]); done.signal() }
         proxy.refreshEndpoints(of: "wg0") { done.signal() }
         for _ in 1 ... 6 { expect(done.wait(timeout: .now() + 5) == .success, "no reply") }
     }

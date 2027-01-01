@@ -82,7 +82,7 @@ struct WireGuard {
             let fields = line.components(separatedBy: "\t")
             guard fields.count == 9, let handshake = Double(fields[5]), let sent = Double(fields[7]) else { continue }
             let allowedIPs = fields[4].components(separatedBy: ",").sorted().joined(separator: ",")
-            status[fields[0], default: [:]][allowedIPs] = [handshake, sent]
+            status[fields[0], default: [:]][allowedIPs] = [handshake, sent, fields[2] == "(none)" ? 0 : 1]
         }
         return status
     }

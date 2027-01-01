@@ -152,6 +152,8 @@ To add one yourself:
 - **Share the key safely**. It doesn't help if someone can record or read it on the way, so don't send it by mail or chat. OpenSSH 9.0 and later use a post-quantum key exchange by default.
 - **You don't manage the server?** Ask whoever does, some VPN providers already include a preshared key in their configurations.
 
+[Rosenpass](https://rosenpass.eu) can do this for you, and replaces the key every couple of minutes. It has to run on both sides. Its keys are not in the configuration, so Peerlight only sees them while the tunnel is connected.
+
 Peerlight only knows whether there is a key. It can't tell how that key was shared, so it never says that a tunnel is quantum-safe.
 
 ### Update or uninstall

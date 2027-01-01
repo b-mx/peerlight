@@ -10,7 +10,7 @@ enum HelperConstants {
     // the first place where wg-quick itself looks for configurations
     static let configurations = "/etc/wireguard"
     // increase on every change to the helper, to have the app update an installed helper
-    static let version = "3"
+    static let version = "4"
 }
 
 // name of the tunnel, this is the name of the configuration file without .conf
@@ -28,7 +28,8 @@ typealias TunnelInterface = String
     // installed: whether the copy of wg-quick is available
     func getState(reply: @escaping (_ tunnels: [String: [String]], _ directories: [String], _ installed: Bool) -> Void)
 
-    // time of the last handshake (0 if none) and amount of bytes sent, by allowed IPs of the peer, by interface
+    // time of the last handshake (0 if none), amount of bytes sent and whether there is a preshared key (0 or 1),
+    // by allowed IPs of the peer, by interface
     func getPeerStatus(reply: @escaping ([TunnelInterface: [String: [Double]]]) -> Void)
 
     // error is nil on success

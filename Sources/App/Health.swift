@@ -13,6 +13,8 @@ enum PeerState {
 struct PeerHealth {
     fileprivate(set) var state = PeerState.idle
     fileprivate(set) var lastHandshake: Date?
+    // nil if not known
+    fileprivate(set) var hasPresharedKey: Bool?
     fileprivate var sent = 0.0
     fileprivate var waitingSince: TimeInterval?
 
@@ -38,11 +40,12 @@ struct TunnelHealth {
     // time is used for durations and should not include sleep
     mutating func update(_ status: [String: [Double]], now: Date, time: TimeInterval) {
         var updated: [String: PeerHealth] = [:]
-        for (id, values) in status where values.count == 2 {
+        for (id, values) in status where values.count >= 2 {
             let handshake = values[0], sent = values[1]
             let previous = peers[id]
             var peer = PeerHealth()
             peer.sent = sent
+            peer.hasPresharedKey = values.count > 2 ? values[2] > 0 : nil
             peer.lastHandshake = handshake > 0 ? Date(timeIntervalSince1970: handshake) : nil
             if handshake > 0, now.timeIntervalSince1970 - handshake < TunnelHealth.handshakeLifetime {
                 peer.state = .responding
@@ -81,6 +84,12 @@ struct TunnelStatus {
 
     // requested is nil if there is no pending change
     init(_ tunnel: Tunnel, requested: Bool? = nil, health: TunnelHealth? = nil) {
+        var tunnel = tunnel
+        // other programs like Rosenpass only give the key to the running tunnel, it isn't in the configuration
+        for index in tunnel.peers.indices where tunnel.isConnected {
+            guard let hasKey = health?.peers[tunnel.peers[index].id]?.hasPresharedKey else { continue }
+            tunnel.peers[index].hasPresharedKey = hasKey
+        }
         self.tunnel = tunnel
         isRequested = requested ?? tunnel.isConnected
         let all = tunnel.peers.map { (peer: $0, health: health?.peers[$0.id]) }

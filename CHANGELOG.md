@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.4.1 - 2027-01-01
+
+- No longer says *No preshared key* when another program like Rosenpass gives the key to the running tunnel, without adding it to the configuration
+- Peerlight asks for your password once to update its helper, which now also checks the running tunnel for this. The key itself still never leaves the helper
+
 ## 1.4.0 - 2027-01-01
 
 - The panel and *Manage tunnels…* show which peers have no preshared key, which protects recorded traffic against future quantum computers. The README explains how to add one
